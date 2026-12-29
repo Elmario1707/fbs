@@ -1,0 +1,556 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ФБС: адресные короба</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#f4f7f6;color:#10231f}
+header,main{max-width:1000px;margin:auto;padding:12px}h1{font-size:22px;margin:4px 0}
+nav{display:flex;flex-wrap:wrap;gap:6px}
+button,input,select,textarea{font:inherit;padding:9px 12px;border:1px solid #c5d3cf;background:#fff;color:inherit}
+button{cursor:pointer;font-weight:600}.on{background:#0f766e;color:#fff;border-color:#0f766e}
+section{background:#fff;border:1px solid #dde5e3;padding:14px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin-top:10px}td,th{text-align:left;padding:7px;border-bottom:1px solid #dde5e3}th{background:#eef4f2;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}
+.grid button{aspect-ratio:1;display:flex;flex-direction:column;justify-content:center;align-items:center}.grid b{font-size:30px}
+#scan{width:100%;font-size:22px;margin:10px 0}#msg{min-height:24px;font-weight:700;color:#15803d}#msg.bad{color:#b91c1c}
+.big{font-size:24px;font-weight:700}.warn{color:#b45309}.bad{color:#b91c1c}textarea{width:100%}
+.ips{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,240px));gap:12px;margin:12px 0}
+.ips button{min-height:170px;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;border:2px solid var(--c);padding:0 0 10px}
+.ips b{display:block;width:100%;background:var(--c);color:#fff;padding:14px;margin-bottom:6px;min-height:72px}.ips span{padding:0 14px;font-weight:400}
+.name{color:#fff;padding:10px 14px}nav{align-items:center}small{font-size:11px;font-weight:400}.new{margin:12px 0;padding:12px;border:2px dashed #0f766e;text-align:center}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0}.tiles div{border:1px solid #dde5e3;padding:10px}.tiles b{display:block;font-size:28px}
+a{color:#1d4ed8;font-weight:700}.item{border:1px solid #dde5e3;margin-bottom:6px}.item summary{cursor:pointer;padding:10px;display:flex;flex-wrap:wrap;gap:12px}.item summary b{margin-left:auto}.item>p,.item>table,.fields{margin:10px;width:calc(100% - 20px)}
+.fields{display:flex;flex-wrap:wrap;gap:8px}
+.cell{display:flex;flex-direction:column}.cell>button:last-child{font-size:13px;color:#b91c1c;padding:4px}
+.top{display:flex;gap:8px;align-items:center}.top h1{margin-right:auto}.top button{font-size:22px;min-width:54px}
+.menu{display:none}.wide{width:100%;margin-top:8px}.two{display:flex;gap:8px;margin-bottom:8px}.two button{flex:1;font-size:26px;padding:22px 0}
+#cam{position:fixed;inset:0;background:#000;z-index:10;padding:12px;overflow:auto}#cam[hidden]{display:block;left:-9999px;right:auto;width:300px}#camClose{width:100%;margin-top:10px}
+@media(max-width:700px){h1{font-size:17px}.menu{display:inline-block}nav button:not(.menu),nav.open .name{width:auto}nav:not(.open) button:not(.menu){display:none}#scan{margin:8px 0}section{padding:10px}td,th{padding:5px;font-size:13px}}
+[data-st=pick]{width:100%;max-width:300px}td input[data-st]{width:70px!important;min-width:0}
+#print{display:none}@page{size:58mm 40mm;margin:0}
+@media print{html,body{margin:0;padding:0;background:#fff;color:#000}header,main,#cam,#cam[hidden]{display:none!important}#print{display:block}
+#print div{width:58mm;height:39.5mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;break-after:page;page-break-after:always}
+#print div:last-child{break-after:auto;page-break-after:auto}
+#print span{font-size:40pt;line-height:1;font-weight:800;margin-bottom:2mm}#print svg{width:48mm;height:19mm}}
+</style></head><body>
+<header><div class="top"><h1>ФБС: адресные короба</h1><button id="back" title="Назад" aria-label="Назад">←</button><button id="fwd" title="Вперёд" aria-label="Вперёд">→</button></div><nav id="nav"></nav><p id="msg" role="status"></p></header>
+<main><section id="view"></section></main><div id="print"></div><div id="cam" hidden><div id="reader"></div><button id="camClose">Закрыть камеру</button></div>
+<input type="file" id="camFile" accept="image/*" capture="environment" hidden>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),KEY='fbs1';
+const esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const blank=()=>({boxes:{},cat:{},log:[],pick:null});
+const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+let DB=read('fbs2'),S=null,from='',to='',last=null;
+let tab='over',box=null,mode='in',choice=null;
+const newIp=(name,extra)=>{const ip={id:DB.next++,name,...blank(),...extra};DB.ips.push(ip);return ip};
+if(!DB){
+  DB={ips:[],next:1};
+  const old=read('fbs1');if(old&&(old.log||[]).some(l=>l.note!=='Пример'))newIp('Мои прежние записи',old);
+}
+DB.ips=DB.ips.filter(p=>!p.demo);
+const moved=l=>l.note==='Перемещение';
+let qtyKeep='1',limit=5,dest='',autoComma=true;
+let past=[],next=[],snap=JSON.stringify(DB),menu=false;
+const phone=()=>matchMedia('(max-width:700px)').matches;
+const store=()=>{try{localStorage.setItem('fbs2',snap)}catch(e){say('Не удалось сохранить. Скачай копию.',1)}};
+const save=()=>{const now=JSON.stringify(DB);if(now!==snap){past.push(snap);if(past.length>50)past.shift();next=[];snap=now}store()};
+function travel(fromList,toList,text){
+  if(!fromList.length)return say('Дальше некуда.',1);
+  toList.push(snap);snap=fromList.pop();DB=JSON.parse(snap);S=S&&DB.ips.find(i=>i.id===S.id)||null;
+  if(!S||!S.boxes[box])box=null;choice=last=null;store();render();say(text);
+}
+const boxCode=n=>'1'+String(S.id).padStart(2,'0')+String(n).padStart(3,'0');
+const sum=o=>Object.values(o).reduce((a,q)=>a+q,0);
+const dayKey=t=>new Date(t).toLocaleDateString('sv');
+const ru=d=>d.split('-').reverse().join('.');
+const COLORS=['#1d4ed8','#b91c1c','#15803d','#7e22ce','#c2410c','#0f766e','#be185d','#3f3f46'];
+let soundOn=true,audio=null;
+try{soundOn=localStorage.getItem('fbsSound')!=='0'}catch(e){}
+function beep(bad){
+  if(!soundOn)return;
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();
+    const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+    o.type='square';o.frequency.value=bad?220:1200;g.gain.value=.15;o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+(bad?.35:.12))}catch(e){}
+}
+// удалённый товар (в журнале есть, в коробах нет) убираем из «Принято»
+function fixDeleted(){
+  const net={};S.log.forEach(l=>net[l.code]=(net[l.code]||0)+l.d);
+  let changed=false;
+  Object.entries(net).forEach(([c,sumLog])=>{
+    // всё, что по журналу есть сверх реального остатка, осталось от удаления
+    let left=sumLog-where(c).reduce((n,x)=>n+x[1],0);
+    if(left<=0)return;
+    for(let i=S.log.length-1;i>=0&&left>0;i--){const l=S.log[i];if(l.code!==c||l.d<=0||moved(l))continue;const k=Math.min(l.d,left);l.d-=k;left-=k;changed=true}
+  });
+  if(changed){S.log=S.log.filter(l=>l.d);snap=JSON.stringify(DB);store()}
+}
+// последние пики открытого короба: можно исправить количество или удалить
+function lastScans(){
+  const rows=S.log.map((l,i)=>[l,i]).filter(([l])=>l.n===box&&!l.note).slice(-10).reverse()
+    .map(([l,i])=>[bc(l.code),info(l.code),l.d>0?'Приход':'Расход',`<input type="number" min="1" data-fix="${i}" value="${Math.abs(l.d)}" style="width:70px">`,`<button data-unscan="${i}">✕</button>`]);
+  return `<p><button data-act="sound">${soundOn?'🔊 Звук включён':'🔇 Звук выключен'}</button></p>`+(rows.length?'<h3>Последние пики (можно исправить)</h3>'+table(['Баркод','Товар','Что','Шт.',''],rows):'');
+}
+function fixScan(i,q){
+  const l=S.log[i];if(!l)return;
+  const d=Math.sign(l.d)*q,b=S.boxes[l.n]||(S.boxes[l.n]={}),have=(b[l.code]||0)+d-l.d;
+  if(have<0){render();return say('Исправить нельзя: этот товар из короба уже забрали.',1)}
+  if(l.d<0&&S.pick)pickAdd(l.code,q+l.d);
+  if(have)b[l.code]=have;else delete b[l.code];
+  l.d=d;if(!d)S.log.splice(i,1);
+  save();render();say(q?'Количество исправлено.':'Пик удалён.');
+}
+let addN='',addChoice=null;
+function addForm(){
+  return `<p><b>Добавить товар в короб</b></p><p><select id="addN"><option value="">Короб…</option>${nums().map(n=>`<option value="${n}" ${String(n)===addN?'selected':''}>Короб ${n}</option>`).join('')}</select>
+  <input id="addCode" inputmode="numeric" placeholder="4 цифры или баркод"> <input id="addQty" type="number" min="1" value="1" style="width:90px"> <button data-act="addOne" class="on">Добавить</button></p>
+  ${addChoice?'<p>'+addChoice.list.map(c=>`<button data-addfull="${c}" class="wide">${c} ${info(c)}</button>`).join('')+'</p>':''}`;
+}
+function addToBox(n,code,q){
+  addChoice=null;
+  if(code.length>4&&canLink(code.slice(-4),code))link(code.slice(-4),code);
+  if(!move(n,code,q))return;
+  save();render();say('Добавлено '+q+' шт. в короб '+n+': '+code+'. Теперь там: '+S.boxes[n][code]);
+}
+function addOne(){
+  const n=+$('addN').value,v=$('addCode').value.trim(),q=Math.floor(+$('addQty').value);
+  if(!S.boxes[n])return say('Выбери короб.',1);
+  if(!/^(\d{4}|\d{8,14})$/.test(v))return say('Впиши 4 цифры или полный баркод.',1);
+  if(!(q>0))return say('Впиши количество.',1);
+  addN=String(n);
+  const list=v.length>4?[v]:[...new Set([...Object.keys(S.cat),...codes()])].filter(c=>c.length>4&&same(c,v));
+  if(list.length>1){addChoice={n,q,list};render();return say('Несколько товаров с такими цифрами, выбери.',1)}
+  addToBox(n,list[0]||v,q);
+}
+function exportStocks(){
+  if(!window.XLSX)return say('Для Excel нужен интернет.',1);
+  const total={},skip=[];
+  [...new Set([...(S.seen||[]),...S.log.map(l=>l.code),...codes()])].forEach(c=>{
+    const f=c.length>4?[c]:resolve(c),q=where(c).reduce((a,x)=>a+x[1],0);
+    if(f.length===1&&f[0].length>4)total[f[0]]=(total[f[0]]||0)+q;else if(q)skip.push(c);
+  });
+  // не обнуляем баркод, если его товар может лежать под неопознанными 4 цифрами
+  const rows=Object.entries(total).filter(([c,q])=>q>0||!skip.some(x=>same(x,c)));
+  if(!rows.length)return say('Нет товаров с полным баркодом.',1);
+  const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Баркод','Количество'],...rows]),'Остатки');
+  XLSX.writeFile(book,'stocks.xlsx');
+  say('Скачано: '+rows.length+' баркодов, из них с нулём: '+rows.filter(x=>!x[1]).length+'.'+(skip.length?' Не вошли (нет полного баркода): '+skip.join(', '):''),skip.length);
+}
+const say=(t,bad)=>{if(t&&tab==='scan')beep(bad);$('msg').textContent=t;$('msg').className=bad?'bad':''};
+const table=(h,r)=>r.length?'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+r.map(x=>'<tr>'+x.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</table>':'<p>Пока пусто.</p>';
+const info=c=>{const d=S.cat[c];return d?esc([d.name,d.art,d.color,d.size].filter(Boolean).join(', ')):c.length===4?'<span class="warn">только 4 цифры</span>':''};
+const wb=nm=>'https://www.wildberries.ru/catalog/'+nm+'/detail.aspx';
+const bc=c=>{const nm=S.cat[c]?.nm;return nm?`<a href="${wb(esc(nm))}" target="_blank" rel="noopener">${esc(c)}</a>`:esc(c)};
+const nums=()=>Object.keys(S.boxes).map(Number).sort((a,b)=>a-b);
+const where=c=>nums().filter(n=>S.boxes[n][c]>0).map(n=>[n,S.boxes[n][c]]);
+const codes=()=>[...new Set(nums().flatMap(n=>Object.keys(S.boxes[n])))];
+const same=(a,b)=>a===b||(a.length===4&&b.endsWith(a))||(b.length===4&&a.endsWith(b));
+function link(short,full){
+  Object.values(S.boxes).forEach(b=>{if(b[short]!==undefined){b[full]=(b[full]||0)+b[short];delete b[short]}});
+  S.log.forEach(l=>{if(l.code===short)l.code=full});
+}
+// 4 цифры дописываем до баркода, только если подходящий баркод один
+const canLink=(s,code)=>codes().includes(s)&&new Set([...Object.keys(S.cat),...codes(),code].filter(c=>c.length>4&&c.endsWith(s))).size===1;
+// повторы в листе подбора: заполняем строки по очереди, снимаем с конца
+function pickAdd(code,d){
+  const ls=S.pick.lines.filter(l=>same(code,l.code));if(!ls.length)return;
+  if(d>0){ls.forEach(l=>{const k=Math.min(d,Math.max(0,l.qty-l.done));l.done+=k;d-=k});ls[ls.length-1].done+=d}
+  else ls.reverse().forEach(l=>{const k=Math.min(-d,l.done);l.done-=k;d+=k});
+}
+function move(n,code,d,note){
+  const b=S.boxes[n]||(S.boxes[n]={}),have=b[code]||0;
+  if(have+d<0)return say('В коробе '+n+' только '+have+' шт.',1),false;
+  b[code]=have+d;if(!b[code])delete b[code];
+  S.log.push({t:Date.now(),n,code,d,note});return true;
+}
+function apply(code){
+  const q=Math.max(1,Math.floor(+$('qty').value||1));choice=null;
+  // в коробе лежит запись из 4 цифр, а пикнули полный баркод: дописываем
+  if(code.length>4){const s=code.slice(-4);if(canLink(s,code))link(s,code)}
+  if(mode==='move'){
+    const n=Math.floor(+dest);
+    if(!(n>0&&n<1000)||n===box){render();return say('Впиши номер другого короба.',1)}
+    if(!move(box,code,-q,'Перемещение'))return render();
+    move(n,code,q,'Перемещение');save();render();return say('Перемещено '+q+' шт. из короба '+box+' в короб '+n+'.');
+  }
+  if(!move(box,code,mode==='in'?q:-q))return render();
+  if(mode==='out'&&S.pick)pickAdd(code,q);
+  save();render();say((mode==='in'?'Приход +':'Расход −')+q+', короб '+box+', '+code+'. Осталось в коробе: '+(S.boxes[box][code]||0));
+}
+function scan(v){
+  v=v.trim();if(!v)return;
+  const c6=v.match(/^1(\d{2})(\d{3})$/),m=c6||v.match(/^(?:BOX|КОРОБ)[- ]?(\d+)$/i);
+  if(c6&&+c6[1]!==S.id){const o=DB.ips.find(i=>i.id===+c6[1]);return say(o?'Это короб другого ИП: '+o.name:'Такого короба нет.',1)}
+  if(m){qtyKeep='1';box=+(c6?c6[2]:m[1]);S.boxes[box]=S.boxes[box]||{};choice=null;if(phone())mode='';save();render();return say('Открыт короб '+box)}
+  if(!box)return say('Сначала пикни короб.',1);
+  if(!mode)return say('Выбери: Беру или Кладу.',1);
+  if(!/^(\d{4}|\d{8,14})$/.test(v))return say('Нужен баркод или 4 последние цифры.',1);
+  let list=mode!=='in'?Object.keys(S.boxes[box]).filter(c=>same(c,v)):[...new Set([...Object.keys(S.cat),...codes()])].filter(c=>same(c,v)&&c.length>4);
+  if(mode!=='in'&&!list.length)return say('В коробе '+box+' такого товара нет.',1);
+  if(v.length>4&&mode==='in')list=[v];
+  if(list.length>1){choice=list;render();return say('Несколько товаров с такими цифрами, выбери.',1)}
+  apply(list[0]||v);
+}
+function phoneScan(){
+  const cam='<button data-act="camera" class="big on wide">📷 Камера</button>';
+  if(!box)return `<p class="big">Пикни короб</p><input id="scan" inputmode="numeric" placeholder="Код короба или: короб 1">${cam}`;
+  const items=Object.entries(S.boxes[box]||{}).map(([c,q])=>[bc(c),info(c),q]);
+  return `<p class="big">Короб ${box}</p><div class="two"><button data-mode="out" class="${mode==='out'?'on':''}">Беру</button><button data-mode="in" class="${mode==='in'?'on':''}">Кладу</button></div>
+  <button data-mode="move" class="${mode==='move'?'on':''}">Переместить</button>${mode==='move'?` <label>в короб № <input id="dest" type="number" value="${dest}" style="width:90px"></label>`:''}
+  ${mode?`<p><label>Штук за один пик <input id="qty" type="number" min="1" value="${qtyKeep}" style="width:90px"></label></p><input id="scan" inputmode="numeric" placeholder="Пикни товар или 4 цифры">${cam}`:''}
+  ${choice?choice.map(c=>`<button data-choose="${c}" class="wide">${c} ${info(c)}</button>`).join(''):''}
+  ${table(['Баркод','Товар','Шт.'],items)}<button data-act="done" class="wide">Готово, следующий короб</button>${lastScans()}`;
+}
+// откуда брать каждую строку листа; один остаток дважды не назначается
+function pickPlan(){
+  const used={};
+  return S.pick.lines.map(l=>{
+    let left=l.qty-l.done;const at=[];
+    codes().filter(c=>same(c,l.code)).forEach(c=>where(c).forEach(([n,q])=>{const k=n+'|'+c,free=q-(used[k]||0);if(left>0&&free>0){const t=Math.min(free,left);left-=t;used[k]=(used[k]||0)+t;at.push({n,t,free,short:c.length===4})}}));
+    return {l,at,lack:Math.max(0,left)};
+  });
+}
+// страницы рисуются картинкой, чтобы русские буквы не ломались
+function pickPdf(){
+  if(!window.jspdf)return say('Для PDF нужен интернет.',1);
+  const W=1240,H=1754,M=70,pages=[];let c,x,y;
+  const page=()=>{c=document.createElement('canvas');c.width=W;c.height=H;x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,W,H);x.fillStyle='#000';pages.push(c);y=M};
+  const wrap=text=>{const out=[];let line='';for(const word of String(text).split(' ')){const t=line?line+' '+word:word;if(line&&x.measureText(t).width>W-2*M){out.push(line);line=word}else line=t}out.push(line);return out};
+  const put=(text,size,bold)=>{x.font=(bold?'bold ':'')+size+'px sans-serif';wrap(text).forEach(t=>{y+=size*1.35;x.fillText(t,M,y)})};
+  page();put('Подбор: '+S.pick.name,38,1);put(S.name+', '+new Date().toLocaleString('ru-RU'),24);y+=20;
+  pickPlan().forEach(({l,at,lack},i)=>{
+    if(y>H-M-260)page();
+    const d=S.cat[l.code]||{};
+    x.fillRect(M,y+8,W-2*M,2);y+=16;
+    put((i+1)+'. '+[d.name||d.art,l.color,l.size].filter(Boolean).join(', '),28,1);
+    put('Баркод '+l.code+'   Нужно: '+l.qty+'   Собрано: '+l.done,24);
+    at.forEach(a=>{if(y>H-M-50)page();put('Короб '+a.n+': взять '+a.t+(a.short?' (по 4 цифрам)':''),30,1)});
+    if(lack)put('Не хватает: '+lack,30,1);
+    if(!at.length&&!lack)put('Собрано полностью',24);
+  });
+  const pdf=new jspdf.jsPDF({unit:'mm',format:'a4'});
+  pages.forEach((p,i)=>{if(i)pdf.addPage();pdf.addImage(p.toDataURL('image/jpeg',.85),'JPEG',0,0,210,297)});
+  pdf.save('podbor.pdf');say('PDF скачан.');
+}
+const views={
+low(){
+  const list=[...new Set(S.log.map(l=>l.code))].map(c=>[c,where(c).reduce((a,x)=>a+x[1],0),where(c)]).filter(x=>x[1]<limit).sort((a,b)=>a[1]-b[1]);
+  return `<label>Показывать, если осталось меньше <input id="limit" type="number" min="1" value="${limit}" style="width:90px"> шт.</label>`+table(['Баркод','Товар','Осталось','Где лежит'],list.map(([c,n,at])=>[bc(c),info(c),`<b class="${n?'warn':'bad'}">${n}</b>`,at.map(([b,q])=>'Короб '+b+': '+q).join('<br>')||'нигде']));
+},
+over(){
+  fixDeleted();
+  const rows=S.log.filter(l=>(!from||dayKey(l.t)>=from)&&(!to||dayKey(l.t)<=to)),out=rows.filter(l=>l.d<0&&!moved(l)),inn=rows.filter(l=>l.d>0&&!moved(l));
+  const total=a=>a.reduce((n,l)=>n+Math.abs(l.d),0),group=(a,k)=>a.reduce((o,l)=>(o[k(l)]=(o[k(l)]||0)+Math.abs(l.d),o),{});
+  const days=[...new Set(rows.map(l=>dayKey(l.t)))].sort().reverse(),o=group(out,l=>dayKey(l.t)),i=group(inn,l=>dayKey(l.t));
+  return `<label>С <input type="date" id="from" value="${from}"></label> <label>по <input type="date" id="to" value="${to}"></label> <button data-act="all">За всё время</button>
+  <div class="tiles">${[['Отправлено за период',total(out)],['Принято за период',total(inn)],['Остаток сейчас',codes().reduce((n,c)=>n+where(c).reduce((a,x)=>a+x[1],0),0)],['Коробов',nums().length]].map(([n,v])=>`<div><b>${v}</b>${n}</div>`).join('')}</div>
+  <h3>По дням</h3>`+table(['Дата','Отправлено','Принято'],days.map(d=>[ru(d),o[d]||0,i[d]||0]))+'<h3>Что отправлено за период</h3>'+table(['Баркод','Товар','Штук'],Object.entries(group(out,l=>l.code)).map(([c,q])=>[bc(c),info(c),q]));
+},
+scan(){
+  if(phone())return phoneScan();
+  mode=mode||'in';
+  const b=box?S.boxes[box]:null;
+  return `<button data-mode="in" class="${mode==='in'?'on':''}">Приход (кладу)</button> <button data-mode="out" class="${mode==='out'?'on':''}">Расход (беру)</button> <button data-mode="move" class="${mode==='move'?'on':''}">Переместить</button>${mode==='move'?` <label>В короб № <input id="dest" type="number" min="1" style="width:90px" value="${dest}"></label>`:''}
+  <label> Количество <input id="qty" type="number" min="1" value="${qtyKeep}" style="width:90px"></label>
+  <input id="scan" placeholder="${box?'Пикни товар или впиши 4 цифры':'Пикни короб (или впиши: короб 1)'}">
+  ${choice?choice.map(c=>`<button data-choose="${c}">${c} ${info(c)}</button>`).join(' '):''}
+  <p class="big">${box?'Короб '+box:'Короб не выбран'}</p>`+(b?table(['Баркод','Товар','Штук'],Object.entries(b).map(([c,q])=>[bc(c),info(c),q])):'')+lastScans();
+},
+boxes(){
+  const fresh=(Array.isArray(last)?last:[]).filter(n=>S.boxes[n]);
+  return `${addForm()}<label>Сколько коробов <input id="count" type="number" min="1" max="100" value="1" style="width:90px"></label> <button data-act="newbox" class="on">Сгенерировать ШК для коробов</button> <button data-act="labels">Печать всех ШК</button> <button data-act="printSel" class="on">🖨 Печать выбранных</button> <button data-act="selAll">Выбрать все</button> <button data-act="selNone">Снять выбор</button>${fresh.length?`<div class="new"><b>Новые короба: ${fresh.join(', ')}</b><br>${fresh.map(n=>`<div style="display:inline-block;margin:8px"><b style="font-size:28px">${n}</b><br><svg class="bc" data-code="${boxCode(n)}"></svg></div>`).join('')}<br><button data-act="printNew">Печать новых ШК</button></div>`:''}<div class="grid">`+nums().map(n=>`<div class="cell"><button data-box="${n}">Короб<b>${n}</b>${sum(S.boxes[n])} шт.<small>ШК ${boxCode(n)}</small></button><label style="padding:6px;text-align:center"><input type="checkbox" data-sel="${n}" ${picked.has(S.id+':'+n)?'checked':''}> печатать</label><button data-del="${n}">Удалить</button></div>`).join('')+'</div>';
+},
+stock(){
+  return `<p><button data-act="exportStocks" class="on">⬇ Скачать остатки (Excel для WB)</button></p><input id="find" placeholder="Поиск: название, баркод, 4 цифры, артикул" style="width:100%"><div id="rows">${stockRows('')}</div>`;
+},
+pick(){
+  const p=S.pick;let h=`<label>Лист подбора WB (PDF) <input type="file" id="pickFile" accept=".pdf"></label>`;
+  if(!p)return h;
+  const need=p.lines.reduce((a,l)=>a+l.qty,0),done=p.lines.reduce((a,l)=>a+Math.min(l.done,l.qty),0);
+  return h+` <button data-act="pickPdf" class="on">⬇ Скачать PDF</button> <button data-act="dropPick">Удалить лист подбора</button><p class="big">${esc(p.name)}: собрано ${done} из ${need}</p>`+table(['Баркод','Цвет, размер','Нужно','Откуда взять','Собрано'],pickPlan().map(({l,at,lack})=>{
+    const from=at.map(x=>`<b>Короб ${x.n}</b>: взять ${x.t} из ${x.free}${x.short?' <span class="warn">(по 4 цифрам)</span>':''}`);
+    if(lack)from.push(`<span class="bad">Не хватает ${lack}</span>`);
+    return [bc(l.code),esc(l.color+', '+l.size),l.qty,from.join('<br>')||'✓',l.done+' / '+l.qty];
+  }));
+},
+load(){
+  return `<h3>1. Остатки с бумаги</h3><p>Пиши парами: <b>4 цифры, количество</b>, и так дальше: <b>2060, 4, 2107, 2</b>. После количества запятая появится сама через секунду (или сразу, если нажать пробел). Без количества считается 1 шт. В конце короба напиши его номер в скобках: <b>2060, 4, 2107, 2, (1)</b>. Старый вид «короб цифры количество» тоже работает.</p><label><input type="checkbox" id="autoComma" ${autoComma?'checked':''}> Ставить запятые сами (выключи, если вписываешь полный баркод)</label><textarea id="paper" rows="6" placeholder="2060, 4, 2107, 2">${esc(draft())}</textarea><button data-act="paper" class="on">Добавить / обновить список</button> <button data-act="copyText">Скопировать текст</button>${(S.texts||[]).length?`<details class="item" data-item="_texts" ${opened.has('_texts')?'open':''}><summary><b>Тексты прошлых приемок</b></summary>${S.texts.slice().reverse().map(x=>`<p>${new Date(x.t).toLocaleString('ru-RU')}<br><textarea rows="4" readonly>${esc(x.text)}</textarea></p>`).join('')}</details>`:''}${stagedView()}
+  <h3>2. Карточки из кабинета WB (Excel)</h3><input type="file" id="cards" accept=".xlsx,.xls,.csv">
+  <p>Загружено баркодов: ${Object.keys(S.cat).length}. Записи из 4 цифр дополняются сами, если совпадение одно.</p>
+  ${codes().filter(c=>c.length===4).map(c=>{const f=Object.keys(S.cat).filter(x=>x.endsWith(c));return f.length>1?`<p><b>${c}</b>: выбери ${f.map(x=>`<button data-link="${c}" data-full="${x}">${x} ${info(x)}</button>`).join(' ')}</p>`:''}).join('')}
+  ${loadedView()}
+`;
+},
+log(){
+  return `<button data-act="undo">Отменить последнюю операцию</button> <button data-act="clearLog">Очистить журнал и обзор</button>`+table(['Когда','Операция','Короб','Баркод','Штук'],S.log.slice(-200).reverse().map(l=>[new Date(l.t).toLocaleString('ru-RU'),l.note||(l.d>0?'Приход':'Расход'),l.n,l.code,(l.d>0?'+':'')+l.d]));
+}};
+const resolve=v=>{const f=[...new Set([...Object.keys(S.cat),...codes()])].filter(c=>c.length>4&&same(c,v));return v.length>4?[v]:f};
+function stagedView(){
+  if(!S.staged?.length)return '';
+  return `<p>Всё в один короб № <input id="allBox" type="number" min="1" style="width:90px"> <button data-act="allBox">Применить</button></p>`
+  +table(['Цифры','Товар','Короб №','Штук',''],S.staged.map((x,i)=>{
+    const f=resolve(x.v);
+    const item=f.length>1?`<select data-st="pick" data-i="${i}"><option value="">Выбери товар</option>${f.map(c=>`<option value="${c}" ${x.pick===c?'selected':''}>${c} ${info(c)}</option>`).join('')}</select>`:f.length?info(f[0])||f[0]:'<span class="warn">нет в карточках</span>';
+    const have=where(f[0]||x.v).map(([b,q])=>'в коробе '+b+': '+q).join(', ');
+    return [x.v,item+(have?'<br><small>Уже лежит '+have+'</small>':''),`<input type="number" min="1" data-st="box" data-i="${i}" value="${x.box}" style="width:80px">`,`<input type="number" min="1" data-st="q" data-i="${i}" value="${x.q}" style="width:80px">`,`<button data-unstage="${i}">✕</button>`];
+  }))+'<button data-act="place" class="on">✔ Приемка окончена</button> <button data-act="dropStaged">Убрать список</button>';
+}
+function loadedView(){
+  const rows=nums().flatMap(n=>Object.entries(S.boxes[n]).map(([c,q])=>[n,bc(c),info(c),q]));
+  const cards=Object.keys(S.cat);
+  const part=(key,title,body)=>`<details class="item" data-item="${key}" ${opened.has(key)?'open':''}><summary><b>${title}</b></summary><div style="overflow-x:auto">${body}</div></details>`;
+  return '<h3>Что сейчас загружено</h3><p>Нажми на строку, чтобы открыть.</p>'
+  +part('_boxes','Остатки в коробах: '+codes().length+' товаров, '+rows.reduce((a,r)=>a+r[3],0)+' шт.',table(['Короб','Баркод','Товар','Штук'],rows))
+  +part('_cards','Карточки WB из Excel: '+cards.length+' баркодов',table(['Баркод','Наименование','Артикул продавца','Цвет','Размер','Артикул WB','В коробах'],cards.map(c=>{const d=S.cat[c];return [bc(c),esc(d.name),esc(d.art),esc(d.color),esc(d.size),esc(d.nm),where(c).map(([n,q])=>n+' ('+q+' шт.)').join(', ')||'—']})));
+}
+// список обратно в текст: по строке на короб, записи без короба в конце
+function toText(list){
+  const g={};list.forEach(x=>(g[x.box||'']=g[x.box||'']||[]).push(x.v+', '+x.q));
+  return Object.keys(g).sort((a,b)=>(a===''?1e4:+a)-(b===''?1e4:+b)).map(n=>g[n].join(', ')+(n?', ('+n+')':'')).join('\n');
+}
+const draft=()=>S.draft??toText(S.staged||[]);
+const dirty=()=>S.draft!==S.parsed;
+const keep=text=>{S.draft=text;snap=JSON.stringify(DB);store()};
+const syncText=()=>{if(!dirty())S.draft=S.parsed=toText(S.staged)};
+let commaTimer;
+function autoCommas(t){
+  const atEnd=()=>t.selectionStart===t.value.length,v=t.value;
+  if(!atEnd())return;
+  if(/(^|[\n,;)])[ \t]*\d{4}$/.test(v)){t.value=v+', ';return}
+  // количество: число после «код,»
+  const m=v.match(/(?:\d{4}|\d{8,14}),[ \t]*(\d{1,3})([ \t]?)$/);
+  if(!m||!+m[1])return;
+  if(m[2]){t.value=v.slice(0,-1)+', ';return}
+  return setTimeout(()=>{if(t.value===v&&atEnd()){t.value=v+', ';keep(t.value)}},1200);
+}
+function stockRows(f){
+  f=f.toLowerCase();
+  const list=codes().filter(c=>(c+' '+info(c)+' '+(S.cat[c]?.nm||'')).toLowerCase().includes(f));
+  return `<p>Товаров: ${list.length}</p>`+list.map(c=>{
+    const d=S.cat[c]||{},at=where(c),all=at.reduce((a,x)=>a+x[1],0),sent=S.log.filter(l=>l.code===c&&l.d<0&&!moved(l)).reduce((a,l)=>a-l.d,0);
+    const field=(k,n)=>`<label>${n}<br><input data-code="${c}" data-field="${k}" value="${esc(d[k])}"></label>`;
+    return `<details class="item" ${opened.has(c)?'open':''} data-item="${c}"><summary>${bc(c)} <span>${esc([d.name||d.art,d.color,d.size].filter(Boolean).join(', ')||'без названия')}</span><b>${all} шт.</b><div style="margin-top:4px;font-weight:700">📦 ${at.map(([n,q])=>'Короб '+n+(at.length>1?' — '+q+' шт.':'')).join(' · ')}</div></summary>
+    <p>${d.nm?`Артикул WB: <a href="${wb(esc(d.nm))}" target="_blank" rel="noopener">${esc(d.nm)}</a>`:'<span class="warn">Артикул WB не указан, впиши ниже.</span>'} · Отправлено за всё время: ${sent} шт.</p>
+    ${table(['Короб','Штук'],at.map(([n,q])=>['Короб '+n,q]))}
+    <div class="fields">${field('name','Наименование')}${field('nm','Артикул WB')}${field('art','Артикул продавца')}${field('color','Цвет')}${field('size','Размер')}</div><p><button data-delitem="${c}">🗑 Удалить товар</button></p></details>`;
+  }).join('');
+}
+const opened=new Set(),picked=new Set();
+document.addEventListener('toggle',e=>{const c=e.target.dataset?.item;if(c)e.target.open?opened.add(c):opened.delete(c)},true);
+const names={over:'Обзор',scan:'Приход и расход',boxes:'Короба',stock:'Товары',low:'Заканчивается',pick:'Подбор',load:'Загрузка',log:'Журнал'};
+function home(){
+  return `<h2>FBS</h2><input id="ipFind" placeholder="Поиск по ИП" style="width:100%;max-width:420px"><div class="ips">`+DB.ips.map((p,k)=>{
+    const units=Object.values(p.boxes).reduce((n,b)=>n+sum(b),0),today=p.log.filter(l=>l.d<0&&!moved(l)&&dayKey(l.t)===dayKey(Date.now())).reduce((n,l)=>n-l.d,0);
+    return `<button data-ip="${k}" style="--c:${COLORS[(p.id-1)%8]}"><b>${esc(p.name)}</b><span>Остаток: ${units} шт.</span><span>Коробов: ${Object.keys(p.boxes).length}</span><span>Отправлено сегодня: ${today}</span></button>`}).join('')
+  +`</div><p><input id="ipName" placeholder="Название нового ИП"> <button data-act="addIp" class="on">+ Добавить ИП</button></p>
+  <p><button data-act="backup">Скачать копию базы</button> <label>Восстановить <input type="file" id="restore" accept=".json"></label></p>`;
+}
+function draw(){if(window.JsBarcode)document.querySelectorAll('svg.bc').forEach(x=>JsBarcode(x,x.dataset.code,{height:x.closest('#print')?110:70,width:x.closest('#print')?4:2,displayValue:!x.closest('#print'),...(x.closest('#print')?{margin:0}:{})}));document.querySelectorAll('#print svg').forEach(x=>x.setAttribute('preserveAspectRatio','none'))}
+function printBoxes(list){
+  if(!window.JsBarcode)return say('Для штрих-кодов нужен интернет.',1);
+  if(!list.length)return say('Сначала создай короб.',1);
+  $('print').innerHTML=list.map(n=>`<div><span>${n}</span><br><svg class="bc" data-code="${boxCode(n)}"></svg></div>`).join('');draw();window.print();
+}
+function render(){
+  if(!S){$('nav').innerHTML='';$('view').innerHTML=home();return}
+  $('nav').className=menu?'open':'';$('nav').innerHTML=`<button data-act="menu" class="menu">☰ Меню</button><button data-act="home">Все ИП</button><b class="name" style="background:${COLORS[(S.id-1)%8]}">${esc(S.name)}</b>`+Object.entries(names).map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
+  $('view').innerHTML=views[tab]();draw();
+  if(tab==='scan'){if(!phone())$('scan').focus()}
+}
+async function loadPick(file){
+  const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;let text='';
+  for(let i=1;i<=doc.numPages;i++){
+    const rows=[];
+    (await(await doc.getPage(i)).getTextContent()).items.filter(t=>t.str.trim()).forEach(t=>{const y=t.transform[5];let r=rows.find(r=>Math.abs(r.y-y)<3);if(!r)rows.push(r={y,a:[]});r.a.push(t)});
+    text+=rows.sort((a,b)=>b.y-a.y).map(r=>r.a.sort((a,b)=>a.transform[4]-b.transform[4]).reduce((o,t)=>{const x=t.transform[4];return {s:o.s+(o.end!==null&&x-o.end>1?' ':'')+t.str,end:x+t.width}},{s:'',end:null}).s.replace(/\s+/g,' ')).join('\n')+'\n';
+  }
+  const lines=[...text.matchAll(/(?<!\d)(2\d{12})(?!\d)[^]*?Цвет:\s*(.*?)\s*Размер:\s*(.*)\n[^]*?(\d+)\s*шт/g)].map(m=>({code:m[1],color:m[2],size:m[3].replace(/(\s+\d+\/\d+)+\s*$/,''),qty:+m[4],done:0}));
+  if(!lines.length)return say('В файле не нашёл товаров. Это лист подбора WB?',1);
+  lines.forEach(l=>{if(!S.cat[l.code])S.cat[l.code]={art:'',color:l.color,size:l.size}});
+  S.pick={name:file.name.replace(/\.pdf$/i,''),lines};save();render();
+  const total=+(text.match(/Всего (\d+) заказ/)||[])[1],got=lines.reduce((a,l)=>a+l.qty,0);
+  say(total&&total!==got?`Проверь: в листе ${total} заказов, прочитано ${got}.`:`Прочитано ${got} шт.`,total&&total!==got);
+}
+async function loadCards(file){
+  const wb=XLSX.read(await file.arrayBuffer());let n=0;
+  wb.SheetNames.forEach(name=>{
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:''}),h=rows.findIndex(r=>r.some(v=>/^\s*баркод/i.test(v)));
+    if(h<0)return;
+    const col=re=>rows[h].findIndex(v=>re.test(v)),b=col(/баркод/i),a=col(/артикул продавца/i),s=col(/размер/i),c=col(/цвет/i),t=col(/наименование|название/i),w=col(/артикул wb|артикул вб|номенклатур/i);
+    rows.slice(h+1).forEach(r=>String(r[b]).split(/[;,\s]+/).filter(x=>/^\d{8,14}$/.test(x)).forEach(x=>{const o=S.cat[x]||{},v=(i,k)=>String(r[i]??'').trim()||o[k]||'';S.cat[x]={art:v(a,'art'),size:v(s,'size'),color:v(c,'color'),name:v(t,'name'),nm:v(w,'nm')};n++}));
+  });
+  codes().filter(c=>c.length===4).forEach(c=>{const f=Object.keys(S.cat).filter(x=>x.endsWith(c));if(f.length===1)link(c,f[0])});
+  save();render();say(n?'Прочитано баркодов: '+n:'Не нашёл колонку «Баркод».',!n);
+}
+const acts={
+  dropPick(){if(!confirm('Удалить лист подбора? Остатки в коробах не изменятся.'))return;S.pick=null;save();render();say('Лист подбора удалён.')},
+  menu(){menu=!menu;render()},
+  done(){qtyKeep='1';box=choice=null;say('');render()},
+  camera(){openCamera()},
+  newbox(){
+    const count=Math.floor(+$('count').value),start=(nums().pop()||0)+1;
+    if(!(count>=1&&count<=100))return say('Впиши количество от 1 до 100.',1);
+    if(start+count-1>999)return say('Номера коробов заканчиваются на 999.',1);
+    last=Array.from({length:count},(_,i)=>start+i);last.forEach(n=>S.boxes[n]={});save();render();say('Создано коробов: '+count);
+  },
+  printNew(){printBoxes(last.filter(n=>S.boxes[n]))},
+  labels(){printBoxes(nums())},
+  printSel(){const l=nums().filter(n=>picked.has(S.id+':'+n));if(!l.length)return say('Отметь галочкой хотя бы один короб.',1);printBoxes(l)},
+  selAll(){nums().forEach(n=>picked.add(S.id+':'+n));render()},
+  selNone(){picked.clear();render()},
+  home(){qtyKeep='1';S=null;box=choice=last=null;say('');render()},
+  all(){from=to='';render()},
+  addIp(){const n=$('ipName').value.trim();if(!n)return say('Впиши название ИП.',1);if(DB.next>99)return say('Больше 99 ИП нельзя.',1);newIp(n);save();render()},
+  paper(){
+    const bad=[],old=S.staged||[],list=[],isCode=t=>/^(\d{4}|\d{8,14})$/.test(t);let n=0;
+    let group=[];
+    const add=(v,q)=>group.push({v,q});
+    // (N) относит всё набранное перед ним в короб N
+    const flush=n=>{group.forEach(g=>{const box=n||where(resolve(g.v)[0]||g.v)[0]?.[0]||'',x=list.find(x=>x.v===g.v&&x.box===box);if(x)x.q+=g.q;else list.push({...g,box})});group=[]};
+    const tokens=[];
+    $('paper').value.split('\n').forEach(line=>{
+      const l=line.trim(),m=l.match(/^(\d{1,3})\s+(\d{4}|\d{8,14})\s+(\d+)[\s,;]*$/);
+      if(m&&+m[1]&&+m[3]){const x=list.find(x=>x.v===m[2]&&x.box===+m[1]);if(x)x.q+=+m[3];else list.push({v:m[2],q:+m[3],box:+m[1]})}
+      else tokens.push(...l.replace(/\(\s*(\d+)\s*\)/g,' ($1) ').split(/[\s,;]+/).filter(Boolean));
+    });
+    // пары «код, количество»; если после кода сразу идёт другой код, то это 1 шт.
+    for(let i=0;i<tokens.length;i++){
+      const v=tokens[i],q=tokens[i+1];
+      const box=v.match(/^\((\d{1,3})\)$/);
+      if(box&&+box[1]){flush(+box[1]);continue}
+      if(!isCode(v)){bad.push(v);continue}
+      if(q===undefined||isCode(q)||q[0]==='(')add(v,1);
+      else{if(/^\d{1,3}$/.test(q)&&+q)add(v,+q);else bad.push(v+', '+q);i++}
+    }
+    flush();
+    list.forEach(x=>{const o=old.find(o=>o.v===x.v&&o.pick);if(o)x.pick=o.pick});
+    S.staged=list;S.draft=S.parsed=$('paper').value;save();render();
+    say((n?'Сразу в короба: '+n+'. ':'')+(list.length?'Проверь список и нажми «Приемка окончена». ':'')+(bad.length?'Не понял: '+bad.join('; ')+'. Исправь в тексте и нажми ещё раз.':''),bad.length);
+  },
+  allBox(){const n=+$('allBox').value;if(!(n>0&&n<1000))return say('Впиши номер короба.',1);(S.staged||[]).forEach(x=>x.box=n);syncText();save();render()},
+  dropStaged(){if(confirm('Убрать весь список?')){S.staged=[];save();render()}},
+  copyText(){const t=$('paper');t.select();(navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.reject()).then(()=>say('Текст скопирован.'),()=>say(document.execCommand('copy')?'Текст скопирован.':'Выдели текст и скопируй вручную.'))},
+  place(){
+    if(dirty())return say('Ты менял текст. Сначала нажми «Добавить / обновить список».',1);
+    let n=0;const text=draft();
+    S.staged=(S.staged||[]).filter(x=>{
+      const f=resolve(x.v),code=f.length===1?f[0]:x.pick||(f.length?'':x.v);
+      if(!code||!(x.box>0&&x.box<1000)||!(x.q>0))return true;
+      move(+x.box,code,+x.q,'Приемка');n++;return false;
+    });
+    if(n){S.texts=[...(S.texts||[]),{t:Date.now(),text}].slice(-20);S.draft=S.parsed=toText(S.staged)}
+    save();render();say('Приемка окончена. Принято строк: '+n+(S.staged.length?'. Остальным не хватает короба, количества или выбора товара.':'.'),S.staged.length);
+  },
+  undo(){
+    const l=S.log[S.log.length-1];if(!l)return;
+    if(moved(l)){
+      const a=S.log[S.log.length-2],to=S.boxes[l.n]||{};
+      if((to[l.code]||0)<l.d)return say('Отменить нельзя: остаток уже изменился.',1);
+      to[l.code]-=l.d;if(!to[l.code])delete to[l.code];
+      const from=S.boxes[a.n]||(S.boxes[a.n]={});from[a.code]=(from[a.code]||0)-a.d;
+      S.log.splice(-2);save();render();return say('Перемещение отменено.');
+    }
+    const b=S.boxes[l.n]||(S.boxes[l.n]={});if((b[l.code]||0)-l.d<0)return say('Отменить нельзя: остаток уже изменился.',1);
+    b[l.code]=(b[l.code]||0)-l.d;if(!b[l.code])delete b[l.code];S.log.pop();
+    if(l.d<0&&!l.note&&S.pick)pickAdd(l.code,l.d);
+    save();render();say('Отменено.');
+  },
+  clearLog(){
+    if(!confirm('Стереть весь журнал этого ИП? «Принято» и «Отправлено» в обзоре обнулятся. Остатки в коробах не изменятся.'))return;
+    S.seen=[...new Set([...(S.seen||[]),...S.log.map(l=>l.code)])];S.log=[];save();render();say('Журнал очищен.');
+  },
+  addOne,
+  sound(){soundOn=!soundOn;try{localStorage.setItem('fbsSound',soundOn?'1':'0')}catch(e){}render();beep()},
+  exportStocks,
+  pickPdf,
+  backup(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(DB)],{type:'application/json'}));a.download='fbs-kopiya.json';a.click()}
+};
+let reader=null;
+const read1=text=>{if(navigator.vibrate)navigator.vibrate(80);scan(text)};
+async function closeCamera(){$('cam').hidden=true;const r=reader;reader=null;if(r){try{await r.stop();r.clear()}catch(e){}}}
+async function openCamera(){
+  if(!window.Html5Qrcode)return say('Для камеры нужен интернет.',1);
+  if(!window.isSecureContext||!navigator.mediaDevices||location.protocol==='file:')return $('camFile').click();
+  $('cam').hidden=false;reader=new Html5Qrcode('reader');
+  try{await reader.start({facingMode:'environment'},{fps:10,qrbox:{width:280,height:160}},async t=>{if(!reader)return;await closeCamera();read1(t)},()=>{})}
+  catch(e){await closeCamera();say('Камера не открылась. Разреши доступ к камере или впиши цифры.',1)}
+}
+$('camFile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{read1(await new Html5Qrcode('reader').scanFile(f,false))}catch(x){say('Штрих-код на фото не прочитался. Сними ближе и ровнее.',1)}
+};
+$('camClose').onclick=closeCamera;
+$('back').onclick=()=>travel(past,next,'Действие отменено.');
+$('fwd').onclick=()=>travel(next,past,'Действие возвращено.');
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+  if(d.ip){S=DB.ips[d.ip];tab=phone()?'scan':'over';menu=false;box=choice=last=null;from=to='';say('');render()}
+  if(d.addfull&&addChoice)return addToBox(addChoice.n,d.addfull,addChoice.q);
+  if(d.unscan)return fixScan(+d.unscan,0);
+  if(d.unstage){S.staged.splice(+d.unstage,1);syncText();save();render()}
+  if(d.del){
+    const n=+d.del,units=sum(S.boxes[n]);
+    if(units)return say('В коробе '+n+' лежит '+units+' шт. Сначала перемести или спиши товар.',1);
+    if(!confirm('Удалить пустой короб '+n+'?'))return;
+    delete S.boxes[n];if(box===n)box=null;save();render();say('Короб '+n+' удалён.');
+  }
+  if(d.tab){qtyKeep='1';menu=false;tab=d.tab;choice=null;say('');render()}
+  if(d.mode){qtyKeep='1';mode=d.mode;choice=null;render()}
+  if(d.box){qtyKeep='1';box=+d.box;tab='scan';choice=null;render()}
+  if(d.choose)apply(d.choose);
+  if(d.delitem){
+    const c=d.delitem,at=where(c),all=at.reduce((a,x)=>a+x[1],0);
+    if(!confirm('Удалить товар '+c+'? Пропадут остаток '+all+' шт. (короб '+at.map(x=>x[0]).join(', ')+') Карточка из Excel останется.'))return;
+    S.seen=[...new Set([...(S.seen||[]),c])];Object.values(S.boxes).forEach(b=>delete b[c]);opened.delete(c);
+    save();render();say('Товар '+c+' удалён.');
+  }
+  if(d.link){link(d.link,d.full);save();render()}
+  if(d.act)acts[d.act]();
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.target.id==='addCode'||e.target.id==='addQty'))return addOne();if(e.key==='Enter'&&e.target.id==='scan'){const v=e.target.value;e.target.value='';scan(v)}});
+document.addEventListener('input',e=>{const t=e.target;
+  if(t.id==='qty')qtyKeep=t.value;
+  if(t.id==='autoComma')autoComma=t.checked;
+  if(t.id==='paper'){
+    clearTimeout(commaTimer);
+    // не трогаем вставку из буфера и удаление; на телефонах тип ввода бывает разным
+    if(autoComma&&!/^(delete|history|insertFromPaste|insertFromDrop)/.test(e.inputType||''))commaTimer=autoCommas(t);
+    keep(t.value);
+  }
+});
+document.addEventListener('input',e=>{if(e.target.id==='dest')dest=e.target.value;if(e.target.id==='ipFind'){const f=e.target.value.toLowerCase();document.querySelectorAll('[data-ip]').forEach(b=>b.style.display=b.querySelector('b').textContent.toLowerCase().includes(f)?'':'none')}if(e.target.id==='find')$('rows').innerHTML=stockRows(e.target.value)});
+document.addEventListener('change',async e=>{
+  if(e.target.id==='limit'){limit=Math.max(1,+e.target.value||5);return render()}
+  const fix=e.target.dataset?.fix;
+  if(fix){const q=Math.floor(+e.target.value);if(q>0)fixScan(+fix,q);else render();return}
+  const sel=e.target.dataset?.sel;
+  if(sel){picked[e.target.checked?'add':'delete'](S.id+':'+sel);return}
+  const st=e.target.dataset?.st;
+  if(st){const r=S.staged[e.target.dataset.i];r[st]=e.target.value;if(st!=='pick'&&r[st])r[st]=Math.floor(+r[st]);syncText();$('paper').value=draft();save();return}
+  const x=e.target.dataset?.field;
+  if(x){const c=e.target.dataset.code;let v=e.target.value.trim();
+    if(x==='nm'&&v){v=(v.match(/catalog\/(\d+)/)||[,v])[1];if(!/^\d+$/.test(v))return say('Артикул WB состоит только из цифр.',1)}
+    (S.cat[c]||(S.cat[c]={}))[x]=v;save();render();return say('Сохранено.')}
+  const f=e.target.files?.[0],id=e.target.id;
+  if(id==='from'||id==='to'){if(id==='from')from=e.target.value;else to=e.target.value;return render()}if(!f)return;
+  try{
+    if(id==='pickFile')await loadPick(f);
+    if(id==='cards')await loadCards(f);
+    if(id==='restore'){const d=JSON.parse(await f.text());if(!d.ips)throw 0;if(confirm('Заменить базу данными из копии?')){DB=d;S=null;save();render()}}
+  }catch(x){say('Не получилось прочитать файл. Для PDF и Excel нужен интернет.',1)}
+});
+// изменения из другой вкладки: сразу берём свежую базу
+window.addEventListener('storage',e=>{
+  if(e.key!=='fbs2'||!e.newValue)return;
+  snap=e.newValue;DB=JSON.parse(snap);past=[];next=[];
+  S=S&&DB.ips.find(i=>i.id===S.id)||null;
+  if(!S||!S.boxes[box])box=null;
+  choice=last=addChoice=null;render();
+  $('msg').textContent='База обновлена из другой вкладки.';$('msg').className='';
+});
+render();
+</script></body></html>
